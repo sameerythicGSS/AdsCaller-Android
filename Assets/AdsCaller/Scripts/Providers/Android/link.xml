@@ -1,0 +1,24 @@
+<linker>
+  <assembly fullname="mscorlib" ignoreIfMissing="1">
+    <type fullname="System.Threading.Tasks.Task`1">
+      <method name="get_Result" />
+    </type>
+  </assembly>
+  <!-- Reflection bridge: preserve only the optional SDK types we call. -->
+  <assembly fullname="Firebase.App" ignoreIfMissing="1">
+    <type fullname="Firebase.FirebaseApp" preserve="all" />
+  </assembly>
+  <assembly fullname="Firebase.Analytics" ignoreIfMissing="1">
+    <type fullname="Firebase.Analytics.FirebaseAnalytics" preserve="all" />
+    <type fullname="Firebase.Analytics.Parameter" preserve="all" />
+  </assembly>
+  <assembly fullname="AdsCaller.Firebase" preserve="all" ignoreIfMissing="1" />
+  <assembly fullname="AdsCaller.AppsFlyer" preserve="all" ignoreIfMissing="1" />
+  <assembly fullname="AdsCaller.Android.MAX" preserve="all" ignoreIfMissing="1" />
+  <assembly fullname="AdsCaller.Android.AdMob" preserve="all" ignoreIfMissing="1" />
+  <assembly fullname="AppsFlyer" ignoreIfMissing="1">
+    <type fullname="AppsFlyerSDK.AppsFlyerAdRevenue" preserve="all" />
+    <type fullname="AppsFlyerSDK.AppsFlyerAdRevenueMediationNetworkType" preserve="all" />
+    <type fullname="AFAdRevenueEvent" preserve="all" />
+  </assembly>
+</linker>

@@ -1,0 +1,13 @@
+{
+  "name": "AdsCaller.Editor",
+  "rootNamespace": "AdsCaller",
+  "references": [
+    "AdsCaller.Core"
+  ],
+  "autoReferenced": true,
+  "includePlatforms": [
+    "Editor"
+  ],
+  "overrideReferences": true,
+  "precompiledReferences": []
+}

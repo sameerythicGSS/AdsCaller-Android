@@ -1,0 +1,9 @@
+{
+  "name": "AdsCaller.Android",
+  "rootNamespace": "AdsCaller",
+  "references": [
+    "AdsCaller.Core",
+    "UnityEngine.UI"
+  ],
+  "autoReferenced": true
+}

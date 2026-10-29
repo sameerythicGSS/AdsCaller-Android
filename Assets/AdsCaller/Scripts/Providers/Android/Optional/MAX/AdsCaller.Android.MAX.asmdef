@@ -1,0 +1,13 @@
+{
+  "name": "AdsCaller.Android.MAX",
+  "references": [
+    "AdsCaller.Core",
+    "AdsCaller.Android",
+    "MaxSdk.Scripts"
+  ],
+  "autoReferenced": true,
+  "defineConstraints": [
+    "ADSCALLER_MAX",
+    "!UNITY_EDITOR"
+  ]
+}

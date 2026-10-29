@@ -1,0 +1,12 @@
+{
+  "name": "AdsCaller.Android.AdMob",
+  "references": [
+    "AdsCaller.Core",
+    "AdsCaller.Android"
+  ],
+  "autoReferenced": true,
+  "defineConstraints": [
+    "ADSCALLER_ADMOB",
+    "!UNITY_EDITOR"
+  ]
+}

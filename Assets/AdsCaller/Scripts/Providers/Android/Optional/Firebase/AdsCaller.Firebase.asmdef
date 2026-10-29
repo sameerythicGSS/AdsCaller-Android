@@ -1,0 +1,9 @@
+{
+  "name": "AdsCaller.Firebase",
+  "rootNamespace": "AdsCaller",
+  "references": [
+    "AdsCaller.Core",
+    "AdsCaller.Android"
+  ],
+  "autoReferenced": true
+}

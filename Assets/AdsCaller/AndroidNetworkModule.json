@@ -1,0 +1,27 @@
+{
+  "coreApi": 3,
+  "assets": [
+    "Assets/AdsCaller/AndroidNetworkModule.json",
+    "Assets/AdsCaller/Bootstrap/Main",
+    "Assets/AdsCaller/Data",
+    "Assets/AdsCaller/Docs",
+    "Assets/AdsCaller/Prefabs/AdsCaller.prefab",
+    "Assets/AdsCaller/Resources",
+    "Assets/AdsCaller/Scripts/Providers/Android",
+    "Assets/AdsCaller/Scripts/Providers/Android/AdsCaller.cs",
+    "Assets/AdsCaller/Scripts/Providers/Android/AdsCallerConfig.cs",
+    "Assets/AdsCaller/Scripts/Providers/Android/BypassedRewardedPanel.cs",
+    "Assets/AdsCaller/Scripts/Providers/Android/Editor/AdsAndroidEditorIntegration.cs",
+    "Assets/AdsCaller/Scripts/Providers/Android/Editor/AdsCallerConfigEditor.cs",
+    "Assets/AdsCaller/Scripts/Providers/Android/Editor/AdsCredentialsPopup.cs",
+    "Assets/AdsCaller/Scripts/Providers/Android/EnumsJar.cs",
+    "Assets/AdsCaller/Scripts/Providers/Android/GDPR/GDPRScriptTest.cs"
+  ],
+  "sdks": [
+    "Assets/MaxSdk",
+    "Assets/ExternalDependencyManager",
+    "Assets/GoogleMobileAds",
+    "Assets/Plugins/Android/googlemobileads-unity.aar",
+    "Assets/Plugins/Android/GoogleMobileAdsPlugin.androidlib"
+  ]
+}

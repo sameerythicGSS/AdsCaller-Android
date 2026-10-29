@@ -1,0 +1,85 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 81ec5f66338f60743827e51138a433c9, type: 3}
+  m_Name: AdsCallerConfig
+  m_EditorClassIdentifier: 
+  bannerSource: 0
+  largeBannerSource: 0
+  interstitialSource: 1
+  rewardedSource: 1
+  appOpenSource: 0
+  AdMobAppId: ca-app-pub-3940256099942544~3347511713
+  AdMobInterstitialId: 
+  AdMobInterstitialId_Medium: 
+  AdMobInterstitialId_Low: 
+  AdMobRewardedId: 
+  AdMobRewardedId_Medium: 
+  AdMobRewardedId_Low: 
+  AdMobBannerId: ca-app-pub-3940256099942544/6300978111
+  AdMobBannerId_Medium: ca-app-pub-3940256099942544/6300978111
+  AdMobBannerId_Low: ca-app-pub-3940256099942544/6300978111
+  AdMobLargeBannerId: ca-app-pub-3940256099942544/6300978111
+  AdMobLargeBannerId_Medium: ca-app-pub-3940256099942544/6300978111
+  AdMobLargeBannerId_Low: ca-app-pub-3940256099942544/6300978111
+  AdMobAppOpenId: ca-app-pub-3940256099942544/9257395921
+  AdMobAppOpenId_Medium: ca-app-pub-3940256099942544/9257395921
+  AdMobAppOpenId_Low: ca-app-pub-3940256099942544/9257395921
+  MaxSdkKey: Gr4o7dckyfAf9gTqvDoRRPHvTev4Le3cU8Ocm_LhfVMpBvd47PWZqoSIRMMn_QOUTn6JnR0QyND7HrCOFiz3VP
+  MaxInterstitialId: 3268ef368857aad4
+  MaxRewardedId: e0e085f17e31ebd7
+  MaxBannerId: f2e051e245c8b2ec
+  MaxLargeBannerId: 3dfb513f11bf9f4e
+  MaxAppOpenId: 
+  initializeOnAwake: 1
+  initializeOnStart: 1
+  isTestLog: 0
+  adMobStrategy: 0
+  isAdsBypass: 0
+  canShowBanner: 1
+  useAdaptiveBanner: 1
+  defaultBannerPosition: 1
+  showBannerOnSceneChange: 1
+  bannerDelay: 2
+  canShowLargeBanner: 1
+  defaultLargeBannerPosition: 1
+  isUsingRewardedAd: 1
+  isUsingAppOpenAd: 1
+  AppOpenStrategy: 0
+  delayBetweenAppopen: 3
+  interstitialCooldown: 5
+  interstitialShowingDelay: 0.5
+  enableFirebase: 1
+  requestConsentOnInitialize: 1
+  tagForUnderAgeOfConsent: 0
+  showMediationDebugger: 0
+  initializationTimeoutSeconds: 30
+  canShowInterstitial: 1
+  allowInterstitialNetworkFallback: 1
+  allowRewardedNetworkFallback: 1
+  retryBaseSeconds: 2
+  retryMaximumSeconds: 64
+  retryJitter: 0.2
+  loadTimeoutSeconds: 45
+  showStartTimeoutSeconds: 20
+  fullscreenWatchdogSeconds: 300
+  rewardCloseGraceSeconds: 0.5
+  minimumBackgroundSeconds: 3
+  appOpenInitialDelaySeconds: 15
+  fullscreenResumeSuppressionSeconds: 3
+  appOpenCacheHours: 4
+  enableAppsFlyer: 1
+  appsFlyerDebugRevenue: 0
+  useGoogleTestAds: 0
+  testDeviceIds: []
+  bypassRewardedPanel: {fileID: 0}
+  showAdNotAvailablePopup: 0
+  adNotAvailablePopup: {fileID: 1480338630579183576, guid: 0a5fad4f067cd5c4ab5ab7d0ae1a8e34, type: 3}

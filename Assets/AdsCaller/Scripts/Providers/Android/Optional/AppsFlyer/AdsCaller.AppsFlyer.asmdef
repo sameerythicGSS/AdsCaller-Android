@@ -1,0 +1,9 @@
+{
+  "name": "AdsCaller.AppsFlyer",
+  "rootNamespace": "AdsCaller",
+  "references": [
+    "AdsCaller.Core",
+    "AdsCaller.Android"
+  ],
+  "autoReferenced": true
+}

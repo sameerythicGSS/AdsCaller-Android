@@ -1,0 +1,13 @@
+{
+  "name": "AdsCaller.Android.Editor",
+  "rootNamespace": "AdsCaller",
+  "references": [
+    "AdsCaller.Android",
+    "AdsCaller.Core",
+    "AdsCaller.Editor"
+  ],
+  "autoReferenced": true,
+  "includePlatforms": [
+    "Editor"
+  ]
+}
