@@ -7,6 +7,7 @@ def main():
     exporter=(ROOT/f'{scripts}/Editor/AdsCallerPackageExporter.cs').read_text(encoding='utf-8')
     additions=[f'{scripts}/AdsCaller.Core.asmdef',f'{scripts}/Editor/AdsCaller.Editor.asmdef',f'{scripts}/Editor/AdsCallerAssets.cs',f'{scripts}/Editor/AdsCallerBootstrap.cs','Assets/MMPHandler/AdsCaller.Core.asmref','Assets/AdsCaller/AdsCallerAssetIndex.json','Assets/AdsCaller/AdsCaller-UPM-Guide.md']
     additions += [f'{scripts}/Core/{name}' for name in ('AdNotAvailablePopup.cs', 'AdsUiInput.cs', 'link.xml')]
+    additions += [f'{scripts}/Core/AdsPanelBehaviour.cs', f'{scripts}/Core/AdsButtonAction.cs', f'{scripts}/Editor/AdsCallerHierarchyMenu.cs', 'Assets/AdsCaller/Hierarchy-Menu.md']
     additions += ['Assets/AdsCaller/Resources/AdsCallerUI', 'Assets/AdsCaller/Resources/AdsCallerUI/AdNotAvailable.prefab']
     for p in PROJECTS:
         for name in shared:

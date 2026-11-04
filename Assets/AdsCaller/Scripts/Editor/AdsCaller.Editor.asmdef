@@ -2,7 +2,8 @@
   "name": "AdsCaller.Editor",
   "rootNamespace": "AdsCaller",
   "references": [
-    "AdsCaller.Core"
+    "AdsCaller.Core",
+    "UnityEngine.UI"
   ],
   "autoReferenced": true,
   "includePlatforms": [
