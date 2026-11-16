@@ -126,6 +126,23 @@ public sealed class AdsCallerPlayModeValidation : MonoBehaviour
         Check(!fake.BannerVisible, "late banner load cannot undo hide");
         caller.ShowBanner(AdPosition.TopLeft);
         Check(config.defaultBannerPosition == AdPosition.Bottom, "runtime positioning leaves ScriptableObject unchanged");
+        var appOpenSettings = (AdsCallerConfig)Get(caller, "settings");
+        appOpenSettings.isUsingAppOpenAd = true;
+        appOpenSettings.appOpenSource = EnumsJar.AdNetworkSource.AdMob;
+        appOpenSettings.AdMobAppOpenId = "appopen";
+        appOpenSettings.AppOpenStrategy = 2;
+        fake.Loaded(OutAdFormat.AppOpen);
+        mediator._pauseAppOpen = true;
+        int appOpenShows = fake.Shows;
+        caller.ShowAppOpen(o => last = o.Result);
+        Check(last == AdShowResult.Disabled && fake.Shows == appOpenShows, "mediator pause blocks direct Online AppOpen");
+        mediator._pauseAppOpen = false;
+        mediator.ShowAppOpen();
+        Check(fake.Shows == appOpenShows + 1 && fake.LastFormat == OutAdFormat.AppOpen && AdsFullscreenCoordinator.IsBusy,
+            "mediator routes AppOpen through optional Online capability");
+        fake.Signal(NetworkEvent.Closed); yield return null; yield return null;
+        Check(!AdsFullscreenCoordinator.IsBusy, "mediated Online AppOpen close releases fullscreen lease");
+        appOpenSettings.isUsingAppOpenAd = false;
         fake.Loaded(OutAdFormat.Interstitial); int before = fake.Shows;
         caller.ShowInterstitial(o => last = o.Result); caller.ShowInterstitial(o => { });
         AdsMediator.RemoveAds();

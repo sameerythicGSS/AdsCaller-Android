@@ -8,7 +8,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 
 /// <summary>Android provider. Saved policy lives in AdsCallerConfig; this component owns runtime state only.</summary>
-public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAdsAvailabilityProvider, IResultOutAdsProvider, IPositionedOutAdsProvider, IManagedFullscreenProvider, IRewardedUnavailableFeedback
+public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IAdsAvailabilityProvider, IResultOutAdsProvider, IPositionedOutAdsProvider, IManagedFullscreenProvider, IRewardedUnavailableFeedback
 {
     public static AdsCaller Instance { get; private set; }
     public AdsCallerConfig config;
@@ -261,7 +261,16 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAdsAvailabilityProvide
     public void ShowRewardedAd(Action onSuccess, Action<AdShowOutcome> onResult) => Begin(OutAdFormat.Rewarded, onSuccess, AdNotAvailablePopup.WithFeedback(onResult, ShowRewardedUnavailablePopup));
     public void ShowRewardedUnavailablePopup() => AdNotAvailablePopup.Show(settings != null && settings.showAdNotAvailablePopup, settings != null ? settings.adNotAvailablePopup : null);
     public bool IsAppOpenAvailable => GetAvailability(OutAdFormat.AppOpen).CanShow;
-    public void ShowAppOpen() => Begin(OutAdFormat.AppOpen, null, null);
+    public void ShowAppOpen() => ShowAppOpen(null);
+    public void ShowAppOpen(Action<AdShowOutcome> onResult)
+    {
+        if (AdsMediator.TryGetInstance(out var mediator) && mediator._pauseAppOpen)
+        {
+            AdsShowSession.InvokeSafely(() => onResult?.Invoke(new AdShowOutcome(AdShowResult.Disabled, OutAdFormat.AppOpen, AdsProviderKind.Online, "AppOpen is paused by AdsMediator")));
+            return;
+        }
+        Begin(OutAdFormat.AppOpen, null, onResult);
+    }
     private void Begin(OutAdFormat f, Action reward, Action<AdShowOutcome> result)
     {
         var a = GetAvailability(f); AdShowResult rejected = AdShowResult.NotReady; string reason = a.Reason;
@@ -379,9 +388,16 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAdsAvailabilityProvide
     }
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     { if (settings != null && settings.showBannerOnSceneChange) { bannerWanted[0] = true; bannerDue = Time.realtimeSinceStartup + settings.bannerDelay; ApplyBanners(); } }
+    private bool AutomaticAppOpenAllowed()
+    {
+        if (!AdsMediator.TryGetInstance(out var mediator)) return true;
+        return !mediator._pauseAppOpen && mediator.adsMode != EnumsJar_Salon.AdsMode.None &&
+            (mediator.useAdvancedRouting ? mediator.appOpenProvider == AdsProviderKind.Online : mediator.adsMode == EnumsJar_Salon.AdsMode.Online);
+    }
+
     private void TryInitialAppOpen()
     {
-        if (firstOpenHandled || userEnteredGameplay || settings.AppOpenStrategy == 2) return;
+        if (!AutomaticAppOpenAllowed() || firstOpenHandled || userEnteredGameplay || settings.AppOpenStrategy == 2) return;
         if (settings.AppOpenStrategy == 0 && PlayerPrefs.GetInt("UserEnteredGameplay", 0) <= 1) return;
         if (_pauseAppOpen || AdsFullscreenCoordinator.IsBusy || !FormatAllowed(OutAdFormat.AppOpen)) return;
         firstOpenHandled = true; ShowAppOpen();
@@ -392,7 +408,7 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAdsAvailabilityProvide
         if (settings == null) return; float now = Time.realtimeSinceStartup;
         if (paused) { hadBackground = true; backgroundAt = now; return; }
         bool eligible = hadBackground && now - backgroundAt >= settings.minimumBackgroundSeconds; hadBackground = false;
-        if (!eligible || _pauseAppOpen || AdsFullscreenCoordinator.IsBusy || now - lastFullscreen < settings.fullscreenResumeSuppressionSeconds || now - lastAppOpen < settings.delayBetweenAppopen) return;
+        if (!AutomaticAppOpenAllowed() || !eligible || _pauseAppOpen || AdsFullscreenCoordinator.IsBusy || now - lastFullscreen < settings.fullscreenResumeSuppressionSeconds || now - lastAppOpen < settings.delayBetweenAppopen) return;
         if (IsAppOpenAvailable) ShowAppOpen(); else LoadAppOpenAd();
     }
     public void ShowDebugMediationManager() { AdsAndroidSdk.ShowMaxDebugger(); }
