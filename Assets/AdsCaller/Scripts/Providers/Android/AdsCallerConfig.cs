@@ -159,12 +159,14 @@ public class AdsCallerConfig : ScriptableObject
         return configured.ToArray();
     }
 
+    public bool IsNetworkFallbackEnabled(OutAdFormat format) =>
+        format == OutAdFormat.Interstitial && allowInterstitialNetworkFallback ||
+        format == OutAdFormat.Rewarded && allowRewardedNetworkFallback;
+
     public bool Uses(OutAdFormat format, EnumsJar.AdNetworkSource network)
     {
         if (!IsEnabled(format)) return false;
-        bool fallback = format == OutAdFormat.Interstitial && allowInterstitialNetworkFallback ||
-                        format == OutAdFormat.Rewarded && allowRewardedNetworkFallback;
-        return (Source(format) == network || fallback) &&
+        return (Source(format) == network || IsNetworkFallbackEnabled(format)) &&
             (network == EnumsJar.AdNetworkSource.MAX ? !string.IsNullOrWhiteSpace(MaxId(format)) : GoogleIds(format).Length > 0);
     }
 

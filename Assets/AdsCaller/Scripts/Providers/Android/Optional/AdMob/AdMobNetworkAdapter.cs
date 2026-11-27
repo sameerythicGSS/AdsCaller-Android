@@ -18,15 +18,13 @@ namespace AdsCallerAndroid
         private readonly int[] generations = new int[5];
         private readonly int[] showRequests = new int[5];
         private float appOpenLoadedAt;
-        private bool initializing;
         public override EnumsJar.AdNetworkSource Source => EnumsJar.AdNetworkSource.AdMob;
         public AdMobNetworkAdapter(AdsCallerConfig config, Action<Action> dispatch) : base(config, dispatch)
         { positions[0] = config.defaultBannerPosition; positions[1] = config.defaultLargeBannerPosition; }
 
         public override void Initialize()
         {
-            if (initializing || Initialized) return;
-            initializing = true;
+            if (Initialized) return;
             MobileAds.SetRequestConfiguration(new RequestConfiguration { TestDeviceIds = new List<string>(Config.testDeviceIds ?? Array.Empty<string>()) });
             MobileAds.Initialize(_ => Dispatch(SetReady));
         }
@@ -50,16 +48,17 @@ namespace AdsCallerAndroid
             LoadTier(format, Config.GoogleIds(format), 0, generations[(int)format]);
         }
 
-        private void LoadTier(OutAdFormat format, string[] ids, int tier, int generation)
+        private void LoadTier(OutAdFormat format, string[] ids, int tier, int generation, string priorErrors = null)
         {
             if (disposed || generation != generations[(int)format]) return;
-            if (tier >= ids.Length) { Emit(format, NetworkEvent.LoadFailed, reason: "All configured AdMob tiers exhausted"); return; }
+            if (tier >= ids.Length) { Emit(format, NetworkEvent.LoadFailed, reason: priorErrors ?? "No AdMob ad unit is configured"); return; }
             string id = ids[tier];
             Action<string> failed = reason =>
             {
                 if (disposed || generation != generations[(int)format]) return;
                 Logger.Warn($"[AdsCaller/Android/AdMob] {format} tier {tier + 1}: {reason}");
-                LoadTier(format, ids, tier + 1, generation);
+                string detail = $"tier {tier + 1} ({id}): {reason}";
+                LoadTier(format, ids, tier + 1, generation, priorErrors == null ? detail : priorErrors + " | " + detail);
             };
             Action<AdValue> paid = value => Dispatch(() =>
             {

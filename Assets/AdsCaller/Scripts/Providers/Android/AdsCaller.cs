@@ -21,7 +21,11 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
     public delegate void BypassRewardDelegate(Action onComplete);
     public BypassRewardDelegate OnBypassedRewardGranted = callback => AdsShowSession.InvokeSafely(callback);
 
-    private sealed class LoadState { public bool Loading, Warned; public float Started, Next; public int Attempts; public string Error; }
+    private sealed class LoadState { public bool Loading; public float Started, Next; public int Attempts; public string Error; }
+    private const int MaxInitializationAttempts = 3;
+    private static readonly OutAdFormat[] Formats = (OutAdFormat[])Enum.GetValues(typeof(OutAdFormat));
+    private readonly Dictionary<AdsNetworkAdapter, int> initializationAttempts = new();
+    private readonly Dictionary<AdsNetworkAdapter, float> initializationRetryAt = new();
     private readonly List<AdsNetworkAdapter> networks = new List<AdsNetworkAdapter>();
     private readonly Dictionary<AdsNetworkAdapter, LoadState[]> loads = new Dictionary<AdsNetworkAdapter, LoadState[]>();
     private readonly ConcurrentQueue<Action> callbacks = new ConcurrentQueue<Action>();
@@ -36,7 +40,7 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
     private bool nativeIssued, closing, destroyed, consentReady, consentRequested, initializeRequested, wasRemoved, hadBackground, lastBusy;
     private float requestedAt, shownAt, lastFullscreen = float.NegativeInfinity, lastAppOpen = float.NegativeInfinity;
     private float backgroundAt, startupAt, bannerDue;
-    private bool firstOpenHandled;
+    private bool firstOpenHandled, consentResultReceived;
     private NetworkReachability lastReachability;
     private IAdsConsentController consent;
 
@@ -78,8 +82,12 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
         if (Instance != this) return;
         AdsProviderRegistry.Unregister(AdsProviderKind.Online, this);
         AdsRuntimeGate.Changed -= GateChanged;
-        ApplyBanners();
-        if (pending != null && !nativeIssued) Finish(AdShowResult.Disabled, "Provider disabled before show");
+        if (pending != null)
+        {
+            if (nativeIssued && !closing) showingNetwork?.QuarantineAfterTimeout(pending.Format);
+            Finish(AdShowResult.Disabled, "Provider disabled");
+        }
+        else ApplyBanners();
     }
     private void OnDestroy()
     {
@@ -89,7 +97,10 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
         consent?.Dispose();
         AdsProviderRegistry.Unregister(AdsProviderKind.Online, this);
         AdsRuntimeGate.Changed -= GateChanged;
-        pending?.Complete(AdShowResult.Disabled, "Provider destroyed", !nativeIssued || closing);
+        var session = pending;
+        pending = null;
+        showingNetwork = null;
+        session?.Complete(AdShowResult.Disabled, "Provider destroyed");
         foreach (var n in networks) n.Dispose();
         if (settings != null) Destroy(settings);
         Instance = null;
@@ -99,7 +110,7 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
         if (n == null) return;
         networks.Add(n);
         var slots = new LoadState[5]; for (int i = 0; i < 5; i++) slots[i] = new LoadState(); loads[n] = slots;
-        n.Ready += () => { LoadEnabled(n); ApplyBanners(); NotifyAvailability(); if (n.Source == EnumsJar.AdNetworkSource.MAX && settings.showMediationDebugger) ShowDebugMediationManager(); };
+        n.Ready += () => { initializationErrors.Remove(n); initializationStarted.Remove(n); initializationRetryAt.Remove(n); LoadEnabled(n); ApplyBanners(); NotifyAvailability(); if (n.Source == EnumsJar.AdNetworkSource.MAX && settings.showMediationDebugger) ShowDebugMediationManager(); };
         n.Event += (f, stage, request, reason) => HandleEvent(n, f, stage, request, reason);
     }
     private void Dispatch(Action callback) { if (!destroyed) callbacks.Enqueue(callback); }
@@ -117,6 +128,7 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
     /// <summary>Permission to request ads is distinct from personalized-ad consent.</summary>
     public void SetConsentReady(bool canRequestAds)
     {
+        consentResultReceived = true;
         consentReady = canRequestAds; consentRequested = canRequestAds;
         if (canRequestAds && initializeRequested) InitializeNetworks(); else GateChanged();
         NotifyAvailability();
@@ -130,24 +142,40 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
         if (!Allowed) return;
         foreach (var n in networks)
         {
-            bool used = false; foreach (OutAdFormat f in Enum.GetValues(typeof(OutAdFormat))) used |= settings.Uses(f, n.Source);
-            if (used && !n.Initialized && !initializationStarted.ContainsKey(n))
+            if (n.Initialized || initializationStarted.ContainsKey(n) ||
+                !Array.Exists(Formats, format => settings.Uses(format, n.Source))) continue;
+            if (n.Source == EnumsJar.AdNetworkSource.MAX && string.IsNullOrWhiteSpace(settings.MaxSdkKey))
             {
-                initializationStarted[n] = Time.realtimeSinceStartup;
-                if (n.Source == EnumsJar.AdNetworkSource.MAX && string.IsNullOrWhiteSpace(settings.MaxSdkKey))
-                    initializationErrors[n] = "MAX SDK key missing";
-                else
-                {
-                    try { n.Initialize(); }
-                    catch (Exception e) { initializationErrors[n] = e.Message; Logger.Warn("[AdsCaller/Android] Initialization failed: " + e.Message); }
-                }
+                initializationErrors[n] = "MAX SDK key missing";
+                continue;
             }
+            initializationAttempts.TryGetValue(n, out int attempts);
+            if (attempts >= MaxInitializationAttempts ||
+                initializationRetryAt.TryGetValue(n, out float retryAt) && Time.realtimeSinceStartup < retryAt) continue;
+
+            initializationAttempts[n] = attempts + 1;
+            initializationStarted[n] = Time.realtimeSinceStartup;
+            try { n.Initialize(); }
+            catch (Exception e) { InitializationFailed(n, e.Message); }
         }
+    }
+    private void InitializationFailed(AdsNetworkAdapter network, string reason)
+    {
+        initializationStarted.Remove(network);
+        initializationErrors[network] = reason;
+        initializationRetryAt[network] = Time.realtimeSinceStartup + RetryDelay(initializationAttempts[network]);
+        Logger.Warn($"[AdsCaller/Android] {network.Source} initialization: {reason} (attempt {initializationAttempts[network]}/{MaxInitializationAttempts}).");
+        NotifyAvailability();
+    }
+    private float RetryDelay(int attempts)
+    {
+        float delay = settings.retryBaseSeconds * Mathf.Pow(2, attempts - 1);
+        return Mathf.Min(settings.retryMaximumSeconds, delay * UnityEngine.Random.Range(1 - settings.retryJitter, 1 + settings.retryJitter));
     }
     private void GateChanged()
     {
         if (pending != null && !nativeIssued && !FormatAllowed(pending.Format)) Finish(AdShowResult.Disabled, "Consent/runtime gate changed before show");
-        foreach (var n in networks) foreach (OutAdFormat f in Enum.GetValues(typeof(OutAdFormat)))
+        foreach (var n in networks) foreach (OutAdFormat f in Formats)
             if (!FormatAllowed(f) && (pending == null || n != showingNetwork || f != pending.Format))
             {
                 n.Invalidate(f);
@@ -157,21 +185,20 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
         if (Allowed && initializeRequested) { InitializeNetworks(); foreach (var n in networks) LoadEnabled(n); }
         ApplyBanners(); NotifyAvailability();
     }
-    private void LoadEnabled(AdsNetworkAdapter n) { foreach (OutAdFormat f in Enum.GetValues(typeof(OutAdFormat))) EnsureLoad(n, f); }
+    private void LoadEnabled(AdsNetworkAdapter n) { foreach (OutAdFormat f in Formats) EnsureLoad(n, f); }
     private void EnsureLoad(AdsNetworkAdapter n, OutAdFormat f)
     {
-        if (!FormatAllowed(f) || !n.Initialized || !settings.Uses(f, n.Source) || n.CanShow(f)) return;
+        if (!FormatAllowed(f) || !n.Initialized || !settings.Uses(f, n.Source) || n.CanShow(f) || n.IsLoadBlocked(f)) return;
         if (pending != null && showingNetwork == n && pending.Format == f) return;
         var s = loads[n][(int)f]; if (s.Loading || Time.realtimeSinceStartup < s.Next) return;
-        s.Loading = true; s.Warned = false; s.Started = Time.realtimeSinceStartup;
+        s.Loading = true; s.Started = Time.realtimeSinceStartup;
         LogLifecycle(AdsLifecycleStage.Loading, f, n.Source.ToString());
         try { n.Load(f); } catch (Exception e) { FailedLoad(n, f, e.Message); }
     }
     private void FailedLoad(AdsNetworkAdapter n, OutAdFormat f, string reason)
     {
         var s = loads[n][(int)f]; s.Loading = false; s.Error = reason; s.Attempts = Math.Min(s.Attempts + 1, 16);
-        float delay = Mathf.Min(settings.retryMaximumSeconds, settings.retryBaseSeconds * Mathf.Pow(2, s.Attempts - 1));
-        s.Next = Time.realtimeSinceStartup + delay * UnityEngine.Random.Range(1 - settings.retryJitter, 1 + settings.retryJitter);
+        s.Next = Time.realtimeSinceStartup + RetryDelay(s.Attempts);
         Logger.Warn($"[AdsCaller/Android] {n.Source}/{f}: {reason}; retry scheduled.");
         LogLifecycle(AdsLifecycleStage.LoadFailed, f, reason); NotifyAvailability();
     }
@@ -183,30 +210,47 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
         while (callbacks.TryDequeue(out var callback)) AdsShowSession.InvokeSafely(callback);
         if (settings == null) return;
         float now = Time.realtimeSinceStartup;
-        foreach (var entry in initializationStarted)
-            if (!entry.Key.Initialized && now - entry.Value > settings.initializationTimeoutSeconds && !initializationErrors.ContainsKey(entry.Key))
-            {
-                initializationErrors[entry.Key] = "SDK initialization callback timed out";
-                Logger.Warn($"[AdsCaller/Android] {entry.Key.Source}: SDK initialization callback timed out; other providers remain available.");
-                NotifyAvailability();
-            }
         if (wasRemoved != AreAdsRemoved()) { wasRemoved = AreAdsRemoved(); GateChanged(); }
+        bool reachable = Application.internetReachability != NetworkReachability.NotReachable;
         if (lastReachability != Application.internetReachability)
         {
             lastReachability = Application.internetReachability;
-            if (lastReachability != NetworkReachability.NotReachable) foreach (var slots in loads.Values) foreach (var s in slots) s.Next = now;
-        }
-        foreach (var n in networks) foreach (OutAdFormat f in Enum.GetValues(typeof(OutAdFormat)))
-        {
-            var s = loads[n][(int)f];
-            if (s.Loading && now - s.Started > settings.loadTimeoutSeconds && !s.Warned)
+            if (reachable)
             {
-                s.Warned = true;
-                if (n.Source == EnumsJar.AdNetworkSource.AdMob) { n.Invalidate(f); FailedLoad(n, f, "Load timed out"); }
-                else Logger.Warn($"[AdsCaller/Android] MAX/{f} load callback missing; retaining its in-flight request to prevent duplicate loads.");
+                foreach (var slots in loads.Values) foreach (var slot in slots) slot.Next = now;
+                foreach (var network in networks)
+                {
+                    if (network.Initialized || initializationStarted.ContainsKey(network)) continue;
+                    initializationAttempts[network] = 0;
+                    initializationRetryAt[network] = now;
+                }
             }
-            if (Application.internetReachability != NetworkReachability.NotReachable) EnsureLoad(n, f);
         }
+        bool retryInitialization = false;
+        foreach (var network in networks)
+        {
+            if (initializationStarted.TryGetValue(network, out float started) && now - started >= settings.initializationTimeoutSeconds)
+                InitializationFailed(network, "SDK initialization callback timed out");
+            if (!network.Initialized && initializationRetryAt.TryGetValue(network, out float retryAt) &&
+                now >= retryAt && initializationAttempts[network] < MaxInitializationAttempts) retryInitialization = true;
+
+            foreach (var format in Formats)
+            {
+                var slot = loads[network][(int)format];
+                if (slot.Loading && now - slot.Started >= settings.loadTimeoutSeconds)
+                {
+                    if (network.CanShow(format))
+                    {
+                        HandleEvent(network, format, NetworkEvent.Loaded, 0, null);
+                        continue;
+                    }
+                    if (network.Source == EnumsJar.AdNetworkSource.AdMob) network.Invalidate(format);
+                    FailedLoad(network, format, "SDK load callback timed out");
+                }
+                if (reachable) EnsureLoad(network, format);
+            }
+        }
+        if (reachable && initializeRequested && retryInitialization) InitializeNetworks();
         if (pending != null && nativeIssued && !closing && !pending.IsCompleted)
         {
             float timeout = pending.DidOpen ? settings.fullscreenWatchdogSeconds : settings.showStartTimeoutSeconds;
@@ -236,16 +280,45 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
 #else
             return new AdAvailability(f, AdAvailabilityState.ProviderUnavailable, "Required Online SDK is absent, or no network ad unit is configured");
 #endif
-        if (!consentReady) return new AdAvailability(f, AdAvailabilityState.Initializing, "Waiting for consent");
+        if (!consentReady)
+            return new AdAvailability(f, consentResultReceived ? AdAvailabilityState.NotReady : AdAvailabilityState.Initializing,
+                consentResultReceived ? "Consent flow did not allow ad requests" : "Waiting for consent");
         if (ReadyNetwork(f) != null) return new AdAvailability(f, AdAvailabilityState.Ready);
+        string reasons = null;
+        bool loading = false, initializing = false;
         foreach (var n in networks)
-            if (settings.Uses(f, n.Source) && !n.Initialized && !initializationErrors.ContainsKey(n))
-                return new AdAvailability(f, AdAvailabilityState.Initializing, "Waiting for " + n.Source + " initialization");
-        foreach (var n in networks) if (loads[n][(int)f].Loading) return new AdAvailability(f, AdAvailabilityState.Loading, n.Source.ToString());
-        foreach (var n in networks)
-            if (settings.Uses(f, n.Source) && initializationErrors.TryGetValue(n, out string error))
-                return new AdAvailability(f, AdAvailabilityState.NotReady, n.Source + ": " + error);
-        return new AdAvailability(f, AdAvailabilityState.NotReady, "No configured network has a cached ad");
+        {
+            if (!settings.Uses(f, n.Source)) continue;
+            var slot = loads[n][(int)f];
+            string detail = slot.Error;
+            if (!n.Initialized)
+            {
+                if (!initializationErrors.TryGetValue(n, out detail))
+                {
+                    initializing = true;
+                    detail = initializeRequested ? "Waiting for SDK initialization" : "Initialization has not been requested";
+                }
+            }
+            else if (n.IsLoadBlocked(f)) detail = "Waiting for a previous fullscreen request to settle";
+            else if (slot.Loading)
+            {
+                loading = true;
+                detail = detail == null ? "Loading" : "Retrying after " + detail;
+            }
+            if (!string.IsNullOrEmpty(detail))
+                reasons = (reasons == null ? "" : reasons + " | ") + n.Source + ": " + detail;
+        }
+        if (settings.IsNetworkFallbackEnabled(f))
+        {
+            var alternate = settings.Source(f) == EnumsJar.AdNetworkSource.MAX ? EnumsJar.AdNetworkSource.AdMob : EnumsJar.AdNetworkSource.MAX;
+            string fallbackProblem = !settings.Uses(f, alternate) ? "ad unit ID is missing" :
+                !networks.Exists(network => network.Source == alternate) ? "SDK adapter is unavailable" : null;
+            if (fallbackProblem != null)
+                reasons = (reasons == null ? "" : reasons + " | ") + alternate + " fallback: " + fallbackProblem;
+        }
+        return new AdAvailability(f, loading ? AdAvailabilityState.Loading :
+            initializing ? AdAvailabilityState.Initializing : AdAvailabilityState.NotReady,
+            reasons ?? "No configured network has a cached ad");
     }
     private AdsNetworkAdapter ReadyNetwork(OutAdFormat f)
     {
@@ -253,7 +326,7 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
         if (primary != null && settings.Uses(f, primary.Source) && primary.CanShow(f)) return primary;
         return networks.Find(n => settings.Uses(f, n.Source) && n.CanShow(f));
     }
-    private void NotifyAvailability() { foreach (OutAdFormat f in Enum.GetValues(typeof(OutAdFormat))) AdsShowSession.InvokeSafely(() => AvailabilityChanged?.Invoke(GetAvailability(f))); }
+    private void NotifyAvailability() { foreach (OutAdFormat f in Formats) AdsShowSession.InvokeSafely(() => AvailabilityChanged?.Invoke(GetAvailability(f))); }
     public void ShowInterstitial() => ShowInterstitial(null);
     public void ShowInterstitial(Action<AdShowOutcome> onResult) => Begin(OutAdFormat.Interstitial, null, onResult);
     public void ShowRewardedAd(Action onSuccess, Action onFail = null)
@@ -310,7 +383,8 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
             }
             Finish(AdShowResult.Closed, "Explicit test bypass"); yield break;
         }
-        if (showingNetwork == null || !showingNetwork.CanShow(session.Format)) { Finish(AdShowResult.NotReady, "Cached ad no longer ready"); yield break; }
+        showingNetwork = ReadyNetwork(session.Format);
+        if (showingNetwork == null) { Finish(AdShowResult.NotReady, GetAvailability(session.Format).Reason); yield break; }
         nativeIssued = true; requestedAt = Time.realtimeSinceStartup;
         try { showingNetwork.Show(session.Format, requestId); } catch (Exception e) { Finish(AdShowResult.Failed, e.Message); }
     }
@@ -324,7 +398,11 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
             if (!FormatAllowed(f)) n.Invalidate(f);
             ApplyBanners(); NotifyAvailability(); return;
         }
-        if (stage == NetworkEvent.LoadFailed) { FailedLoad(n, f, reason); return; }
+        if (stage == NetworkEvent.LoadFailed)
+        {
+            if (loads[n][(int)f].Loading || !n.CanShow(f)) FailedLoad(n, f, reason);
+            return;
+        }
         if (pending == null || showingNetwork != n || pending.Format != f || request != requestId) return;
         switch (stage)
         {
@@ -343,9 +421,13 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
     {
         var session = pending; if (session == null) return; var n = showingNetwork;
         pending = null; showingNetwork = null; nativeIssued = closing = false;
+        if (n != null && (result == AdShowResult.Failed || result == AdShowResult.TimedOut))
+            loads[n][(int)session.Format].Error = reason;
         lastFullscreen = Time.realtimeSinceStartup; if (session.Format == OutAdFormat.AppOpen) lastAppOpen = lastFullscreen;
-        n?.Invalidate(session.Format); session.Complete(result, reason);
-        LogLifecycle(result == AdShowResult.Failed ? AdsLifecycleStage.ShowFailed : AdsLifecycleStage.Closed, session.Format, reason);
+        try { n?.Invalidate(session.Format); }
+        catch (Exception exception) { Logger.Warn("[AdsCaller/Android] Ad cleanup failed: " + exception.Message); }
+        session.Complete(result, reason);
+        LogLifecycle(result == AdShowResult.Failed || result == AdShowResult.TimedOut ? AdsLifecycleStage.ShowFailed : AdsLifecycleStage.Closed, session.Format, reason);
         if (n != null) EnsureLoad(n, session.Format); ApplyBanners(); NotifyAvailability();
     }
     public void ShowBanner() { if (settings != null) ShowBanner(positions[0]); }
@@ -416,7 +498,7 @@ public class AdsCaller : MonoBehaviour, IOutAdsProvider, IAppOpenAdsProvider, IA
     public void LogDiagnostics()
     {
         Logger.Note($"[AdsCaller/Android] core={AdsCoreApi.Version}, consentReady={consentReady}, runtimeGate={AdsRuntimeGate.NetworkAdsAllowed}, fullscreen={AdsFullscreenCoordinator.ActiveDescription}");
-        foreach (OutAdFormat f in Enum.GetValues(typeof(OutAdFormat))) { var a = GetAvailability(f); Logger.Note($"{f}: {a.State}; {a.Reason}"); }
+        foreach (OutAdFormat f in Formats) { var a = GetAvailability(f); Logger.Note($"{f}: {a.State}; {a.Reason}"); }
     }
     private static void LogLifecycle(AdsLifecycleStage stage, OutAdFormat f, string reason = null)
     { AdsShowSession.InvokeSafely(() => AdsAnalytics.LogLifecycle(new AdsLifecycleInfo(stage, f, AdsProviderKind.Online, reason))); }

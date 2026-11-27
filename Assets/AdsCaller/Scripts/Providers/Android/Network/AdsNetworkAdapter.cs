@@ -21,6 +21,7 @@ namespace AdsCallerAndroid
         protected void SetReady() { if (disposed || Initialized) return; Initialized = true; Ready?.Invoke(); }
         public abstract void Initialize();
         public abstract bool CanShow(OutAdFormat format);
+        public virtual bool IsLoadBlocked(OutAdFormat format) => false;
         public abstract void Load(OutAdFormat format);
         public abstract void Show(OutAdFormat format, int request);
         public abstract void SetBanner(OutAdFormat format, bool visible, AdPosition position);

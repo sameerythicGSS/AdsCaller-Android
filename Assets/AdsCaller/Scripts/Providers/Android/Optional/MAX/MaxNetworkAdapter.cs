@@ -1,4 +1,5 @@
 using System;
+using UnityEngine;
 using AdPosition = AdsBannerPosition;
 
 namespace AdsCallerAndroid
@@ -8,14 +9,12 @@ namespace AdsCallerAndroid
         private readonly bool[] ready = new bool[5];
         private readonly int[] showRequests = new int[5];
         private readonly bool[] created = new bool[2];
-        private readonly bool[] quarantined = new bool[5];
-        private bool initializing;
+        private readonly float[] quarantinedUntil = new float[5];
         public override EnumsJar.AdNetworkSource Source => EnumsJar.AdNetworkSource.MAX;
         public MaxNetworkAdapter(AdsCallerConfig config, Action<Action> dispatch) : base(config, dispatch) { Subscribe(); }
         public override void Initialize()
         {
-            if (initializing || Initialized || string.IsNullOrWhiteSpace(Config.MaxSdkKey)) return;
-            initializing = true;
+            if (Initialized || string.IsNullOrWhiteSpace(Config.MaxSdkKey)) return;
             if (MaxSdk.IsInitialized()) { SetReady(); return; }
             MaxSdk.SetSdkKey(Config.MaxSdkKey);
             MaxSdk.InitializeSdk();
@@ -23,7 +22,7 @@ namespace AdsCallerAndroid
         private void SdkReady(MaxSdkBase.SdkConfiguration settings) { Dispatch(SetReady); }
         public override bool CanShow(OutAdFormat f)
         {
-            if (!Initialized || disposed || quarantined[(int)f] || string.IsNullOrWhiteSpace(Config.MaxId(f))) return false;
+            if (!Initialized || disposed || IsLoadBlocked(f) || string.IsNullOrWhiteSpace(Config.MaxId(f))) return false;
             switch (f)
             {
                 case OutAdFormat.Interstitial: return MaxSdk.IsInterstitialReady(Config.MaxId(f));
@@ -32,9 +31,11 @@ namespace AdsCallerAndroid
                 default: return ready[(int)f];
             }
         }
+        public override bool IsLoadBlocked(OutAdFormat f) => Time.realtimeSinceStartup < quarantinedUntil[(int)f];
+
         public override void Load(OutAdFormat f)
         {
-            if (!Initialized || quarantined[(int)f] || CanShow(f)) return;
+            if (!Initialized || IsLoadBlocked(f) || CanShow(f)) return;
             string id = Config.MaxId(f);
             if (string.IsNullOrWhiteSpace(id)) return;
             switch (f)
@@ -87,7 +88,8 @@ namespace AdsCallerAndroid
         }
         public override void QuarantineAfterTimeout(OutAdFormat f)
         {
-            quarantined[(int)f] = true;
+            // MAX callbacks identify the ad unit, so let a late close settle before reusing it.
+            quarantinedUntil[(int)f] = Time.realtimeSinceStartup + Config.fullscreenWatchdogSeconds;
             Invalidate(f);
         }
         private void NativeEvent(OutAdFormat f, string id, NetworkEvent stage, string reason = null)
@@ -97,10 +99,10 @@ namespace AdsCallerAndroid
             Dispatch(() =>
             {
                 if (disposed) return;
-                if (quarantined[(int)f])
+                if (IsLoadBlocked(f))
                 {
                     if (stage == NetworkEvent.Closed || stage == NetworkEvent.ShowFailed)
-                        quarantined[(int)f] = false;
+                        quarantinedUntil[(int)f] = 0;
                     return;
                 }
                 if (stage == NetworkEvent.Loaded) ready[(int)f] = true;
@@ -108,6 +110,19 @@ namespace AdsCallerAndroid
                 Emit(f, stage, request, reason);
             });
         }
+        private static string DescribeError(MaxSdkBase.ErrorInfo error, string adUnitId)
+        {
+            if (error == null) return $"MAX returned no error details (adUnit={adUnitId})";
+            string details = $"MAX {(int)error.Code} ({error.Code}), adUnit={adUnitId}, message={error.Message}, latencyMs={error.LatencyMillis}, loadInfo={error.AdLoadFailureInfo}";
+            if (error.MediatedNetworkErrorCode != (int)MaxSdkBase.ErrorCode.Unspecified || !string.IsNullOrEmpty(error.MediatedNetworkErrorMessage))
+                details += $", mediatedCode={error.MediatedNetworkErrorCode}, mediatedMessage={error.MediatedNetworkErrorMessage}";
+            if (error.WaterfallInfo?.NetworkResponses == null) return details;
+            foreach (var response in error.WaterfallInfo.NetworkResponses)
+                if (response.Error != null)
+                    details += $" | {response.MediatedNetwork?.Name ?? "unknown network"} ({response.AdLoadState}, {response.LatencyMillis} ms): {(int)response.Error.Code} {response.Error.Message}";
+            return details;
+        }
+
         private void Revenue(string id, MaxSdkBase.AdInfo info)
         {
             bool ours = false;
@@ -116,25 +131,25 @@ namespace AdsCallerAndroid
             Dispatch(() => { if (!disposed) AdsAnalytics.LogRevenue(new AdRevenueInfo(info.NetworkName, "MAX", id, info.AdFormat, info.Revenue)); });
         }
         private void InterstitialLoaded(string id, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.Interstitial, id, NetworkEvent.Loaded);
-        private void InterstitialLoadFailed(string id, MaxSdkBase.ErrorInfo error) => NativeEvent(OutAdFormat.Interstitial, id, NetworkEvent.LoadFailed, error.ToString());
+        private void InterstitialLoadFailed(string id, MaxSdkBase.ErrorInfo error) => NativeEvent(OutAdFormat.Interstitial, id, NetworkEvent.LoadFailed, DescribeError(error, id));
         private void InterstitialOpened(string id, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.Interstitial, id, NetworkEvent.Opened);
         private void InterstitialClosed(string id, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.Interstitial, id, NetworkEvent.Closed);
-        private void InterstitialShowFailed(string id, MaxSdkBase.ErrorInfo error, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.Interstitial, id, NetworkEvent.ShowFailed, error.ToString());
+        private void InterstitialShowFailed(string id, MaxSdkBase.ErrorInfo error, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.Interstitial, id, NetworkEvent.ShowFailed, DescribeError(error, id));
         private void RewardedLoaded(string id, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.Rewarded, id, NetworkEvent.Loaded);
-        private void RewardedLoadFailed(string id, MaxSdkBase.ErrorInfo error) => NativeEvent(OutAdFormat.Rewarded, id, NetworkEvent.LoadFailed, error.ToString());
+        private void RewardedLoadFailed(string id, MaxSdkBase.ErrorInfo error) => NativeEvent(OutAdFormat.Rewarded, id, NetworkEvent.LoadFailed, DescribeError(error, id));
         private void RewardedOpened(string id, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.Rewarded, id, NetworkEvent.Opened);
         private void RewardedClosed(string id, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.Rewarded, id, NetworkEvent.Closed);
-        private void RewardedShowFailed(string id, MaxSdkBase.ErrorInfo error, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.Rewarded, id, NetworkEvent.ShowFailed, error.ToString());
+        private void RewardedShowFailed(string id, MaxSdkBase.ErrorInfo error, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.Rewarded, id, NetworkEvent.ShowFailed, DescribeError(error, id));
         private void RewardedReward(string id, MaxSdkBase.Reward reward, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.Rewarded, id, NetworkEvent.Reward);
         private void AppOpenLoaded(string id, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.AppOpen, id, NetworkEvent.Loaded);
-        private void AppOpenLoadFailed(string id, MaxSdkBase.ErrorInfo error) => NativeEvent(OutAdFormat.AppOpen, id, NetworkEvent.LoadFailed, error.ToString());
+        private void AppOpenLoadFailed(string id, MaxSdkBase.ErrorInfo error) => NativeEvent(OutAdFormat.AppOpen, id, NetworkEvent.LoadFailed, DescribeError(error, id));
         private void AppOpenOpened(string id, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.AppOpen, id, NetworkEvent.Opened);
         private void AppOpenClosed(string id, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.AppOpen, id, NetworkEvent.Closed);
-        private void AppOpenShowFailed(string id, MaxSdkBase.ErrorInfo error, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.AppOpen, id, NetworkEvent.ShowFailed, error.ToString());
+        private void AppOpenShowFailed(string id, MaxSdkBase.ErrorInfo error, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.AppOpen, id, NetworkEvent.ShowFailed, DescribeError(error, id));
         private void BannerLoaded(string id, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.Banner, id, NetworkEvent.Loaded);
-        private void BannerLoadFailed(string id, MaxSdkBase.ErrorInfo error) => NativeEvent(OutAdFormat.Banner, id, NetworkEvent.LoadFailed, error.ToString());
+        private void BannerLoadFailed(string id, MaxSdkBase.ErrorInfo error) => NativeEvent(OutAdFormat.Banner, id, NetworkEvent.LoadFailed, DescribeError(error, id));
         private void LargeBannerLoaded(string id, MaxSdkBase.AdInfo info) => NativeEvent(OutAdFormat.LargeBanner, id, NetworkEvent.Loaded);
-        private void LargeBannerLoadFailed(string id, MaxSdkBase.ErrorInfo error) => NativeEvent(OutAdFormat.LargeBanner, id, NetworkEvent.LoadFailed, error.ToString());
+        private void LargeBannerLoadFailed(string id, MaxSdkBase.ErrorInfo error) => NativeEvent(OutAdFormat.LargeBanner, id, NetworkEvent.LoadFailed, DescribeError(error, id));
         private void Subscribe()
         {
             MaxSdkCallbacks.OnSdkInitializedEvent += SdkReady;
